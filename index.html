@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI Chat Studio | LLM API Application</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --panel: #1e293b;
+      --border: #334155;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #3b82f6;
+      --user-msg: #2563eb;
+      --bot-msg: #334155;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); display: flex; min-height: 100vh; }
+    aside {
+      width: 310px; background: var(--panel); border-right: 1px solid var(--border);
+      padding: 18px; display: flex; flex-direction: column; gap: 14px;
+    }
+    main { flex: 1; display: flex; flex-direction: column; max-width: 900px; margin: 0 auto; width: 100%; }
+    h1 { font-size: 1.1rem; margin: 0; }
+    label { font-size: 0.78rem; color: var(--muted); display: block; margin-bottom: 4px; }
+    input, textarea, select {
+      width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--border);
+      border-radius: 8px; padding: 8px 10px; font-size: 0.88rem;
+    }
+    textarea { resize: vertical; }
+    .row { display: flex; gap: 8px; }
+    .stat-box {
+      background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
+      padding: 10px; font-size: 0.8rem; line-height: 1.5;
+    }
+    #chatBox {
+      flex: 1; padding: 20px; overflow-y: auto; display: flex; flex-direction: column; gap: 12px;
+    }
+    .msg { max-width: 78%; padding: 10px 14px; border-radius: 12px; line-height: 1.45; font-size: 0.92rem; white-space: pre-wrap; }
+    .user { align-self: flex-end; background: var(--user-msg); }
+    .assistant { align-self: flex-start; background: var(--bot-msg); }
+    .system-note { align-self: center; font-size: 0.78rem; color: var(--muted); }
+    form {
+      display: flex; gap: 10px; padding: 14px 20px; border-top: 1px solid var(--border); background: var(--panel);
+    }
+    button {
+      background: var(--accent); color: white; border: none; border-radius: 8px;
+      padding: 9px 14px; font-weight: 600; cursor: pointer;
+    }
+    button.secondary { background: transparent; border: 1px solid var(--border); color: var(--text); }
+    @media (max-width: 760px) { body { flex-direction: column; } aside { width: 100%; } }
+  </style>
+</head>
+<body>
+  <aside>
+    <h1>AI Chat Studio</h1>
+    <div>
+      <label>Mode</label>
+      <select id="mode">
+        <option value="demo">Built-in Interactive Demo (No Key Needed)</option>
+        <option value="openai">Live OpenAI-Compatible API (BYOK)</option>
+      </select>
+    </div>
+    <div id="keyWrap" style="display:none;">
+      <label>API Key (stored only in browser session)</label>
+      <input type="password" id="apiKey" placeholder="sk-..." />
+    </div>
+    <div>
+      <label>Custom System Instructions</label>
+      <textarea id="systemPrompt" rows="3">You are a concise, helpful technical AI assistant. Keep answers structured and practical.</textarea>
+    </div>
+    <div class="row">
+      <div>
+        <label>Temperature (<span id="tempVal">0.7</span>)</label>
+        <input type="range" id="temperature" min="0" max="1" step="0.1" value="0.7" />
+      </div>
+      <div>
+        <label>Max Tokens</label>
+        <input type="number" id="maxTokens" value="250" min="50" max="1000" />
+      </div>
+    </div>
+    <div>
+      <label>Response Format</label>
+      <select id="formatMode">
+        <option value="text">Standard Conversational Text</option>
+        <option value="json">Structured JSON Schema</option>
+      </select>
+    </div>
+    <div class="stat-box" id="metrics">
+      <strong>Token &amp; Cost Telemetry</strong><br />
+      Turns in Memory: <span id="turnCount">0</span><br />
+      Est. Tokens Used: <span id="tokenCount">0</span><br />
+      Est. Cost: $<span id="costCount">0.0000</span>
+    </div>
+    <button type="button" class="secondary" id="clearBtn">Clear Chat History</button>
+  </aside>
+
+  <main>
+    <div id="chatBox">
+      <div class="system-note">Session started. Configure custom instructions on the left and send a message below.</div>
+    </div>
+    <form id="chatForm">
+      <input type="text" id="userInput" placeholder="Ask something or test custom instructions..." required />
+      <button type="submit">Send</button>
+    </form>
+  </main>
+
+  <script>
+    const chatBox = document.getElementById("chatBox");
+    const chatForm = document.getElementById("chatForm");
+    const userInput = document.getElementById("userInput");
+    const modeSelect = document.getElementById("mode");
+    const keyWrap = document.getElementById("keyWrap");
+    const tempInput = document.getElementById("temperature");
+    const tempVal = document.getElementById("tempVal");
+    let history = [];
+    let totalTokens = 0;
+
+    modeSelect.addEventListener("change", () => {
+      keyWrap.style.display = modeSelect.value === "openai" ? "block" : "none";
+    });
+    tempInput.addEventListener("input", () => { tempVal.textContent = tempInput.value; });
+
+    function appendMessage(role, text) {
+      const div = document.createElement("div");
+      div.className = `msg ${role}`;
+      div.textContent = text;
+      chatBox.appendChild(div);
+      chatBox.scrollTop = chatBox.scrollHeight;
+    }
+
+    function updateMetrics(addedTokens) {
+      totalTokens += addedTokens;
+      document.getElementById("turnCount").textContent = history.length;
+      document.getElementById("tokenCount").textContent = totalTokens;
+      document.getElementById("costCount").textContent = ((totalTokens / 1000) * 0.0005).toFixed(4);
+    }
+
+    function generateDemoReply(userText, sysPrompt, formatMode) {
+      const contextTurns = history.length;
+      const summary = `Applied instruction ("${sysPrompt.slice(0, 48)}...") across ${contextTurns} message(s) in context.`;
+      if (formatMode === "json") {
+        return JSON.stringify({
+          status: "ok",
+          context_messages: contextTurns,
+          temperature: Number(tempInput.value),
+          answer: `Processed query "${userText}" using active system instructions.`,
+          note: summary
+        }, null, 2);
+      }
+      return `${summary}\n\nResponse to "${userText}":\n1. Multi-turn context preserved (${contextTurns} messages tracked).\n2. Parameter budget respected (max_tokens=${document.getElementById("maxTokens").value}, temp=${tempInput.value}).`;
+    }
+
+    chatForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const text = userInput.value.trim();
+      if (!text) return;
+      userInput.value = "";
+
+      const sysPrompt = document.getElementById("systemPrompt").value.trim();
+      const formatMode = document.getElementById("formatMode").value;
+      history.push({ role: "user", content: text });
+      appendMessage("user", text);
+
+      try {
+        let reply = "";
+        if (modeSelect.value === "openai") {
+          const apiKey = document.getElementById("apiKey").value.trim();
+          if (!apiKey) throw new Error("Please enter an API key or switch to Built-in Demo mode.");
+          const messages = [{ role: "system", content: sysPrompt }, ...history.slice(-8)];
+          const res = await fetch("https://api.openai.com/v1/chat/completions", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "Authorization": `Bearer ${apiKey}` },
+            body: JSON.stringify({
+              model: "gpt-4o-mini",
+              messages,
+              temperature: Number(tempInput.value),
+              max_tokens: Number(document.getElementById("maxTokens").value),
+              ...(formatMode === "json" ? { response_format: { type: "json_object" } } : {})
+            })
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error?.message || "API request failed");
+          reply = data.choices[0].message.content;
+        } else {
+          reply = generateDemoReply(text, sysPrompt, formatMode);
+        }
+
+        history.push({ role: "assistant", content: reply });
+        appendMessage("assistant", reply);
+        updateMetrics(Math.ceil((text.length + reply.length) / 4));
+      } catch (err) {
+        appendMessage("assistant", `Handled Error: ${err.message}`);
+      }
+    });
+
+    document.getElementById("clearBtn").addEventListener("click", () => {
+      history = [];
+      totalTokens = 0;
+      chatBox.innerHTML = '<div class="system-note">Chat history cleared.</div>';
+      updateMetrics(0);
+    });
+  </script>
+</body>
+</html>
